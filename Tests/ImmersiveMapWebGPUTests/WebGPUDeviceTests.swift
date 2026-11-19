@@ -177,6 +177,41 @@ struct WebGPUDeviceTests {
         #expect(try commit(device, sink: sink).map(\.opcode) == [.submit], "Nothing written since")
     }
 
+    /// A copy into a texture by rows WebGPU cannot take (2 bytes, a column
+    /// one texel wide) is made from a staging buffer of rows 256 bytes
+    /// apart, written with the commit, before the copy.
+    @Test func aCopyOfRowsWebGPUCannotTakeIsRepitched() throws {
+        let (device, sink) = device()
+        let values: [UInt16] = [0x1111, 0x2222, 0x3333]
+        let source = try #require(values.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: 6, storage: .shared) })
+        var descriptor = GPUTextureDescriptor(format: .r16Float, width: 4, height: 4)
+        descriptor.storage = .shared
+        let texture = try #require(device.makeTexture(descriptor))
+        _ = try commit(device, sink: sink)
+        let commands = try commit(device, sink: sink) { buffer in
+            let blit = buffer.makeBlitEncoder()!
+            blit.copy(from: source, sourceOffset: 0, bytesPerRow: 2, to: texture, slice: 0, mipmapLevel: 0,
+                      x: 1, y: 0, width: 1, height: 3)
+            blit.endEncoding()
+        }
+        let staging = try #require(commands.first { $0.opcode == .createBuffer })
+        #expect(staging.word(1) == 768, "three rows 256 bytes apart")
+        let written = try #require(commands.first { $0.opcode == .writeBuffer && $0.word(0) == staging.word(0) })
+        guard case let .bytes(bytes) = written.arguments[2] else {
+            Issue.record("the staging buffer's bytes")
+            return
+        }
+        #expect(Array(bytes[0 ..< 2]) == [0x11, 0x11])
+        #expect(Array(bytes[256 ..< 258]) == [0x22, 0x22])
+        #expect(Array(bytes[512 ..< 514]) == [0x33, 0x33])
+        let copy = try #require(commands.first { $0.opcode == .copyBufferToTexture })
+        #expect(copy.word(0) == staging.word(0))
+        #expect(copy.word(1) == 0)
+        #expect(copy.word(2) == 256)
+        let order = commands.map(\.opcode)
+        #expect(order.firstIndex(of: .writeBuffer)! < order.firstIndex(of: .copyBufferToTexture)!)
+    }
+
     @Test func anObjectGoneIsReleased() throws {
         let (device, sink) = device()
         var buffer = device.makeBuffer(length: 16, storage: .private)

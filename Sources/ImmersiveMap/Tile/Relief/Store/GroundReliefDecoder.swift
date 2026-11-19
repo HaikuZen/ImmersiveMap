@@ -32,6 +32,23 @@ enum GroundReliefDecoder {
 
     static func decode(_ data: Data, encoding: Encoding = .terrarium) throws -> GroundReliefHeights {
         let (size, pixels) = try squarePixels(data)
+        return heights(size: size, rgba: pixels, encoding: encoding)
+    }
+
+    /// The heights of an image the host decoded (a browser's
+    /// `createImageBitmap`, with no colour conversion): `width` by `height`
+    /// pixels of RGBA, red first, row by row from the north edge.
+    static func decode(width: Int, height: Int, rgba: [UInt8], encoding: Encoding = .terrarium) throws -> GroundReliefHeights {
+        guard width == height, width > 0 else {
+            throw Failure.notSquare(width: width, height: height)
+        }
+        guard rgba.count == width * height * 4 else {
+            throw Failure.unreadableImage
+        }
+        return heights(size: width, rgba: rgba, encoding: encoding)
+    }
+
+    private static func heights(size: Int, rgba pixels: [UInt8], encoding: Encoding) -> GroundReliefHeights {
         var metres = [Float](repeating: 0, count: size * size)
         for index in 0 ..< size * size {
             metres[index] = height(red: pixels[index * 4], green: pixels[index * 4 + 1], blue: pixels[index * 4 + 2],

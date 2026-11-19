@@ -314,6 +314,8 @@ final class WebGPURenderEncoder: GPURenderEncoder {
 /// Copies outside any pass, in the command buffer's order.
 final class WebGPUBlitEncoder: GPUBlitEncoder {
     private let commandBuffer: WebGPUCommandBuffer
+    /// The row pitch WebGPU asks of a copy between a buffer and a texture.
+    static let rowAlignment = 256
 
     init(commandBuffer: WebGPUCommandBuffer) {
         self.commandBuffer = commandBuffer
@@ -329,9 +331,36 @@ final class WebGPUBlitEncoder: GPUBlitEncoder {
         commandBuffer.writer.word(size)
     }
 
+    /// WebGPU copies a buffer into a texture only by rows a multiple of 256
+    /// bytes apart, where Metal takes any (a relief's edge weld, a column
+    /// one texel wide, has rows of 2 bytes). A copy of other rows is made
+    /// from a staging buffer of the backend's, the source's rows set 256
+    /// bytes apart, uploaded with the commit and kept until the command
+    /// buffer completes, at the same place in the stream. The source's bytes
+    /// are its copy in the module's memory, so its rows must be what the CPU
+    /// wrote (a `.shared` buffer).
     func copy(from source: any GPUBuffer, sourceOffset: Int, bytesPerRow: Int,
               to texture: any GPUTexture, slice: Int, mipmapLevel: Int,
               x: Int, y: Int, width: Int, height: Int) {
+        if bytesPerRow % Self.rowAlignment != 0, let source = source as? WebGPUBuffer {
+            let rows = texture.format.webGPURowCount(height: height)
+            let alignedRow = (bytesPerRow + Self.rowAlignment - 1) / Self.rowAlignment * Self.rowAlignment
+            guard rows > 0,
+                  sourceOffset + bytesPerRow * rows <= source.length,
+                  let staging = commandBuffer.device.makeBuffer(length: alignedRow * rows, storage: .shared) else {
+                return
+            }
+            let from = source.memory.advanced(by: sourceOffset)
+            let to = staging.contents()
+            for row in 0 ..< rows {
+                to.advanced(by: row * alignedRow).copyMemory(from: from.advanced(by: row * bytesPerRow),
+                                                             byteCount: bytesPerRow)
+            }
+            commandBuffer.addCompletedHandler { _ = staging }
+            copy(from: staging, sourceOffset: 0, bytesPerRow: alignedRow, to: texture, slice: slice,
+                 mipmapLevel: mipmapLevel, x: x, y: y, width: width, height: height)
+            return
+        }
         commandBuffer.writer.command(.copyBufferToTexture)
         commandBuffer.writer.word(WebGPUCommandBuffer.handle(of: source))
         commandBuffer.writer.word(sourceOffset)

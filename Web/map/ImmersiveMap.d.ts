@@ -26,6 +26,10 @@ export interface Downloads {
     failed: number;
     /** The first failure's text, null while there is none. */
     firstFailure: string | null;
+    /** The relief's terrain tiles loaded, or answered as missing (a 404). */
+    terrain: number;
+    /** The relief's terrain tiles that failed to load or decode, tried again later. */
+    terrainFailed: number;
 }
 
 /** How long one kind of the module's calls held the page's thread, in milliseconds. */
@@ -117,6 +121,12 @@ export interface ImmersiveMapOptions {
     onWarning?: (message: string) => void;
     /** After each failed request of the tile archive. The engine only logs them. */
     onDownloadFailure?: (downloads: Downloads) => void;
+    /**
+     * Raises the ground on the terrain, Mapterhorn's open terrain (WebP
+     * tiles, whose host must allow the page's origin), its heights
+     * multiplied by `exaggeration`. It rises from zoom 10 up. Off by default.
+     */
+    relief?: boolean | { exaggeration?: number };
     /** A tap on a pin, the topmost under the pointer, with the point in points from the canvas's top left corner. */
     onPinTap?: (pin: Pin, point: { x: number; y: number }) => void;
 }

@@ -105,6 +105,7 @@ const move = (map, frame) => {
     if (frame === 60) map.orbit(0.3, 0.4);
 };
 let withoutWorkers = null;
+const terrainRequests = [];
 try {
     const options = {
         device,
@@ -118,6 +119,20 @@ try {
         print: (stream, line) => output.push(`${stream === 2 ? 'stderr' : 'stdout'}: ${line}`),
         rangeCache: cache,
         tileWorkers,
+        // The relief on, its terrain the run's own: Node decodes no image,
+        // so every tile is 256 pixels a side at 500 metres (Terrarium:
+        // 129 * 256 + 244 - 32768), counted.
+        relief: { exaggeration: 1 },
+        loadTerrain: async (url) => {
+            terrainRequests.push(url);
+            const rgba = new Uint8Array(256 * 256 * 4);
+            for (let index = 0; index < rgba.length; index += 4) {
+                rgba[index] = 129;
+                rgba[index + 1] = 244;
+                rgba[index + 3] = 255;
+            }
+            return { width: 256, height: 256, rgba };
+        },
         // Node has no 2D canvas to draw Maki's paths with: the atlas is
         // each icon's square filled, in the layout the module gives, so the
         // upload runs on Dawn. The layout is held to the paths.
@@ -186,11 +201,17 @@ try {
         move(map, frame);
         if (frame === 70) map.removeMarker(1);
         if (frame === 70) map.removePin(7);
+        // Past the relief's appear zoom (10), so the terrain is asked for.
+        if (frame === 72) map.look(45.46, 9.19, 12);
         await device.queue.onSubmittedWorkDone();
         await new Promise((resolve) => setTimeout(resolve, 5));
     }
     if (map.markers().some((place) => place.id === 1)) errors.push('map: a removed marker is still placed');
     if (!pinChecked) errors.push('map: the pin was not checked');
+    if (terrainRequests.length === 0 || map.downloads.terrain === 0) {
+        errors.push(`map: no terrain tile reached the relief (${terrainRequests.length} asked, ${map.downloads.terrain} answered)`);
+    }
+    if (map.downloads.terrainFailed > 0) errors.push(`map: ${map.downloads.terrainFailed} terrain tiles failed`);
     for (let x = 0; x < size[0]; x += 8) {
         for (let y = 0; y < size[1]; y += 8) {
             if (map.pinAt(x, y, 1) !== null) {
@@ -269,6 +290,7 @@ if (map) {
     const thread = (timings) => `${describe('frames', timings.frames)}; ${describe('answers', timings.answers)}; `
         + `${describe('worker tiles', timings.tiles)}; ${describe('WebGPU submissions', timings.submissions)}`;
     console.log(`tile workers: ${JSON.stringify(map.tileWorkers())}`);
+    console.log(`terrain: ${terrainRequests.length} asked, ${map.downloads.terrain} answered, ${map.downloads.terrainFailed} failed`);
     console.log(`page thread with ${map.tileWorkers().workers} workers: ${thread(map.timings)}`);
     if (withoutWorkers) console.log(`page thread without workers: ${thread(withoutWorkers.timings)}`);
     console.log(`tile cache: ${cache.counts.stored} stored, ${cache.counts.hits} answered, ${cache.counts.dropped} dropped; `

@@ -7,7 +7,7 @@
 // `OffThreadTilePreparation`). The same script in a browser's Web Worker and
 // in a Node `worker_threads` worker (the headless run).
 //
-// Messages in: `{ type: 'start', module, resources, multisample, archiveURL }`
+// Messages in: `{ type: 'start', module, resources, multisample, archiveURL, relief }`
 // once, the module compiled and the font metrics' files (a Map of name to
 // bytes, the text's `.json` files are all a parse reads), then
 // `{ type: 'prepare', id, x, y, z, bytes }` for each tile. Message out, one a
@@ -29,7 +29,7 @@ const resourceFolder = '/resources';
 
 let ready = null;
 
-async function start({ module, resources, multisample, archiveURL }) {
+async function start({ module, resources, multisample, archiveURL, relief = null }) {
     const files = new Map([...resources].map(([name, bytes]) => [`${resourceFolder.slice(1)}/${name}`, bytes]));
     const wasi = new WASIShim({
         environment: { IMMERSIVE_MAP_RESOURCES: resourceFolder },
@@ -43,6 +43,7 @@ async function start({ module, resources, multisample, archiveURL }) {
         immersivemap_webgpu: { submit: refused('GPU') },
         immersivemap_fetch: { range: refused('network') },
         immersivemap_tiles: { prepare: refused('workers of its own') },
+        immersivemap_terrain: { fetch: refused('terrain') },
         // A worker draws no pins: nothing drawn, no picture loaded.
         immersivemap_pins: {
             coverage: () => 0,
@@ -58,6 +59,8 @@ async function start({ module, resources, multisample, archiveURL }) {
     const archive = new TextEncoder().encode(archiveURL);
     const archivePointer = exports.immersivemap_alloc(archive.length);
     new Uint8Array(memory(), archivePointer, archive.length).set(archive);
+    // The map's relief, part of the tiles' identity. A worker loads no terrain.
+    exports.immersivemap_relief(relief ? 1 : 0, relief?.exaggeration ?? 1, 0);
     exports.immersivemap_worker_start(multisample ? 1 : 0, archivePointer, archive.length);
     exports.immersivemap_free(archivePointer);
     return { exports, memory };

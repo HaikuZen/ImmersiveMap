@@ -15,7 +15,7 @@
 // file unless `assets` names another folder.
 
 import { chooseFeatures } from '../ImmersiveMapWebGPU.js';
-import { startMap, fetchResources } from './map.mjs';
+import { startMap, fetchResources, browserTerrainLoader } from './map.mjs';
 import { ArchiveRangeCache, openBrowserStore } from './rangeCache.mjs';
 import { drawPoiAtlas } from './poiIcons.mjs';
 import { makePinPictures } from './pinPictures.mjs';
@@ -206,6 +206,10 @@ export class ImmersiveMap {
             // The pins' counters, shapes and placeholder, drawn with a 2D
             // canvas where Apple's platforms draw them with Core Graphics.
             pinPictures: (this.#pinPictures = makePinPictures()),
+            // The ground rises on the terrain where the page asked, its
+            // tiles fetched and decoded by the browser.
+            relief: this.#options.relief ? { exaggeration: this.#options.relief.exaggeration ?? 1 } : null,
+            loadTerrain: this.#options.relief ? browserTerrainLoader() : null,
             attribution: typeof this.#options.attribution === 'object' ? this.#options.attribution : null,
         });
         if (camera) this.lookAt(camera);

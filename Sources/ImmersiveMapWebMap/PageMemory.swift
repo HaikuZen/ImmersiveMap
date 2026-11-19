@@ -18,6 +18,11 @@ enum PageMemory {
     /// `immersivemap_map_markers`' doubles, grown as needed.
     nonisolated(unsafe) static var markers = UnsafeMutableBufferPointer<Double>.allocate(capacity: 64)
 
+    /// The relief the page asked for (`immersivemap_relief`) before the map
+    /// or a worker started, none by default: both read it, so a worker
+    /// parses under the map's identity.
+    nonisolated(unsafe) static var relief: (isEnabled: Bool, exaggeration: Float) = (false, 1)
+
     /// `immersivemap_map_camera`'s five doubles.
     nonisolated(unsafe) static let camera = UnsafeMutableBufferPointer<Double>.allocate(capacity: 5)
 

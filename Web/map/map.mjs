@@ -24,6 +24,30 @@ function engineFeatures(device) {
 
 /// One range request with the page's `fetch`: the status, the response's
 /// headers as `name: value` lines, and its body.
+/// A terrain tile through the page: fetched, then decoded by
+/// `createImageBitmap` with no colour conversion and no premultiplication,
+/// as its samples are heights. `{ missing: true }` for a 404, `{ width,
+/// height, rgba }` otherwise. Null where the page has no `createImageBitmap`
+/// or 2D canvas (Node).
+export function browserTerrainLoader(fetchFunction = globalThis.fetch) {
+    if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return null;
+    return async (url) => {
+        const response = await fetchFunction(url);
+        if (response.status === 404) return { missing: true };
+        if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+        const bitmap = await createImageBitmap(await response.blob(),
+                                               { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+        try {
+            const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { willReadFrequently: true });
+            context.drawImage(bitmap, 0, 0);
+            return { width: bitmap.width, height: bitmap.height,
+                     rgba: context.getImageData(0, 0, bitmap.width, bitmap.height).data };
+        } finally {
+            bitmap.close();
+        }
+    };
+}
+
 async function fetchRange({ url, headers, start, end }, fetchFunction) {
     const request = new Headers(headers);
     request.set('Range', `bytes=${start}-${end - 1}`);
@@ -57,6 +81,12 @@ async function fetchRange({ url, headers, start, end }, fetchFunction) {
 ///   (`makePinPictures` of pinPictures.mjs), null for none, the default,
 ///   when a pin's shape other than the bubble is drawn as the bubble, a
 ///   counter is left out and a remote picture keeps the placeholder.
+/// - relief: `{ exaggeration }` raises the ground on the terrain (the
+///   engine's `groundRelief`), null for a flat map, the default. The tile
+///   workers are started with it too, as it is part of the tiles' identity.
+/// - loadTerrain: `(url) => Promise<{ width, height, rgba } | { missing:
+///   true }>`, a terrain tile decoded (`browserTerrainLoader`), null for
+///   none, when the relief stays flat.
 /// Returns:
 /// - `frame(width, height, pixelsPerPoint)`, which runs what the module has
 ///   ready and draws a frame only when one is needed. It returns
@@ -87,7 +117,8 @@ async function fetchRange({ url, headers, start, end }, fetchFunction) {
 ///   (`cached` of them from the cache), the ones that failed (`fetch`
 ///   threw, as it does when the archive's host refuses the page's origin, or
 ///   an HTTP error) and the first failure's text, for the page to show, as
-///   the engine only logs them.
+///   the engine only logs them. `terrain` and `terrainFailed` count the
+///   relief's terrain tiles loaded (or answered missing) and failed.
 /// - `timings`: how long the module's calls held the page's thread, in
 ///   milliseconds, as `{ calls, total, longest, overBudget }` each:
 ///   `frames` and `answers` (a request answered, which runs the tasks it
@@ -105,6 +136,7 @@ export async function startMap({
     archiveURL = '', multisample = true, fetch: fetchFunction = globalThis.fetch,
     warn = console.warn, print, wake = () => {}, downloadFailed = () => {}, rangeCache = null,
     drawPoiIcons = () => null, attribution = null, tileWorkers = [], pinPictures = null,
+    relief = null, loadTerrain = null,
 }) {
     const files = new Map([...resources].map(([name, bytes]) => [`${resourceFolder.slice(1)}/${name}`, bytes]));
     const wasi = new WASIShim({
@@ -124,7 +156,7 @@ export async function startMap({
         const pointer = instance.exports.immersivemap_fetch_buffer(id, kind, bytes.length);
         if (pointer !== 0) new Uint8Array(memory(), pointer, bytes.length).set(bytes);
     };
-    const downloads = { answered: 0, cached: 0, failed: 0, firstFailure: null };
+    const downloads = { answered: 0, cached: 0, failed: 0, firstFailure: null, terrain: 0, terrainFailed: 0 };
 
     // The page's thread held by the module, its calls timed apart from the
     // WebGPU host's submissions inside them.
@@ -186,6 +218,29 @@ export async function startMap({
                 const bytes = new Uint8Array(memory(), pointer, length).slice();
                 worker.waiting += 1;
                 worker.send({ type: 'prepare', id, x, y, z, bytes }, [bytes.buffer]);
+            },
+        },
+        immersivemap_terrain: {
+            // Answered on a later turn of the event loop.
+            fetch(id, urlPointer, urlLength) {
+                const url = text(urlPointer, urlLength);
+                Promise.resolve().then(() => loadTerrain(url)).then((tile) => {
+                    if (tile.missing) {
+                        timed(timings.answers, () => instance.exports.immersivemap_terrain_finish(id, 2));
+                    } else {
+                        const pointer = instance.exports.immersivemap_terrain_buffer(id, tile.width, tile.height);
+                        if (pointer === 0) throw new Error('the module made no room for the terrain tile');
+                        new Uint8Array(memory(), pointer, tile.width * tile.height * 4).set(tile.rgba);
+                        timed(timings.answers, () => instance.exports.immersivemap_terrain_finish(id, 1));
+                    }
+                    downloads.terrain += 1;
+                    wake();
+                }).catch((error) => {
+                    downloads.terrainFailed += 1;
+                    warn(`ImmersiveMap: the terrain tile at ${url} did not load: ${error?.message ?? error}`);
+                    timed(timings.answers, () => instance.exports.immersivemap_terrain_finish(id, 0));
+                    wake();
+                });
             },
         },
         immersivemap_pins: {
@@ -257,7 +312,7 @@ export async function startMap({
     const workers = tileWorkers.map((worker) => ({ ...worker, waiting: 0 }));
     const metrics = new Map([...resources].filter(([name]) => name.endsWith('.json')));
     for (const worker of workers) {
-        worker.send({ type: 'start', module, resources: metrics, multisample, archiveURL });
+        worker.send({ type: 'start', module, resources: metrics, multisample, archiveURL, relief });
         worker.listen(({ id, entry }) => {
             worker.waiting -= 1;
             if (entry) {
@@ -286,6 +341,8 @@ export async function startMap({
     const atlasPointer = place(poiAtlas);
     const attributionJSON = encoder.encode(attribution ? JSON.stringify(attribution) : '');
     const attributionPointer = place(attributionJSON);
+    // The relief, before the map's settings are made, as the workers'.
+    instance.exports.immersivemap_relief(relief ? 1 : 0, relief?.exaggeration ?? 1, loadTerrain ? 1 : 0);
     // The pins' drawer and loader, before the map makes its pins.
     instance.exports.immersivemap_pins_start(pinPictures ? 1 : 0, pinPictures ? 1 : 0);
     const started = instance.exports.immersivemap_map_start(engineFeatures(device), multisample ? 1 : 0,

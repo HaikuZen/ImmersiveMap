@@ -91,6 +91,20 @@ func mapStart(_ features: UInt32, _ multisample: Int32,
     }
 }
 
+/// Asks for the relief, before `immersivemap_map_start` or
+/// `immersivemap_worker_start`: the ground rises on the terrain, its heights
+/// multiplied by `exaggeration`, when `enabled` is 1. The map and its
+/// workers must be asked alike, as the relief is part of the tiles'
+/// identity. `loadsTerrain` is 1 where the page fetches and decodes the
+/// terrain's tiles (`immersivemap_terrain.fetch`), without which the relief
+/// stays flat.
+@_expose(wasm, "immersivemap_relief")
+@_cdecl("immersivemap_relief")
+func relief(_ enabled: Int32, _ exaggeration: Double, _ loadsTerrain: Int32) {
+    PageMemory.relief = (enabled != 0, Float(exaggeration))
+    BrowserTerrain.start(loads: loadsTerrain != 0)
+}
+
 /// The map's settings on a page: the engine's defaults, MSAA as asked, no
 /// prepared-tile disk cache (a page has no disk), no model archive (its
 /// textures are ASTC, which most desktop GPUs lack), and the archive at the
@@ -101,6 +115,10 @@ private func pageSettings(multisample: Int32, archive: UnsafePointer<UInt8>?, ar
     var settings = ImmersiveMapSettings.default.msaa(isEnabled: multisample != 0)
     settings.tiles.cache.preparedTileCacheEnabled = false
     settings.modelArchive.archiveURL = nil
+    settings.tiles.groundRelief.isEnabled = PageMemory.relief.isEnabled
+    if PageMemory.relief.isEnabled {
+        settings.tiles.groundRelief.exaggeration = PageMemory.relief.exaggeration
+    }
     if let archive, archiveLength > 0,
        let url = URL(string: String(decoding: UnsafeBufferPointer(start: archive, count: Int(archiveLength)), as: UTF8.self)) {
         settings = settings.tileArchive(url)
@@ -258,6 +276,22 @@ func mapPinAt(_ x: Double, _ y: Double, _ pixelsPerPoint: Double) -> Double {
         // Converted as a number: `map(Double.init)` takes `init(bitPattern:)`.
         map?.pin(atX: x, y: y, pixelsPerPoint: pixelsPerPoint).map { Double($0) } ?? -1
     }
+}
+
+/// The page wants room for a decoded terrain tile (BrowserTerrain.swift).
+@_expose(wasm, "immersivemap_terrain_buffer")
+@_cdecl("immersivemap_terrain_buffer")
+func terrainBuffer(_ id: UInt32, _ width: Int32, _ height: Int32) -> UnsafeMutableRawPointer? {
+    BrowserTerrain.buffer(id: id, width: Int(width), height: Int(height))
+}
+
+/// The page answered a terrain tile: 1 its pixels are in the buffer, 2 the
+/// source has none there, 0 it failed. The tasks it wakes run now.
+@_expose(wasm, "immersivemap_terrain_finish")
+@_cdecl("immersivemap_terrain_finish")
+func terrainFinish(_ id: UInt32, _ answer: Int32) {
+    BrowserTerrain.finish(id: id, answer: answer)
+    runReadyTasks()
 }
 
 /// The page wants room for a loaded picture (BrowserPins.swift).
