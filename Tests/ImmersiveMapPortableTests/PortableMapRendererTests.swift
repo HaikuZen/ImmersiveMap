@@ -4,6 +4,7 @@
 import Foundation
 import ImmersiveMapGPU
 import ImmersiveMapGPUTestSupport
+import PortableFoundation
 @testable import ImmersiveMap
 import Testing
 
@@ -178,6 +179,27 @@ struct PortableMapRendererTests {
                 try PortableLayers.layers(json: Data(json.utf8))
             }
         }
+    }
+
+    /// A layer's shape under a tap goes to the page as JSON, the layer's id
+    /// escaped as the attribution's text is.
+    @Test func aLayerHitIsHandedOverAsJSON() throws {
+        let hit = PortableLayerHit(layerID: #"a "zone"\"#, shapeID: 7, latitude: 45.5, longitude: -9.25)
+        let document = try JSONValue(parsing: Data(hit.json.utf8))
+        #expect(document["layer"] == .string(#"a "zone"\"#))
+        #expect(document["shape"]?.doubleValue == 7)
+        #expect(document["latitude"]?.doubleValue == 45.5)
+        #expect(document["longitude"]?.doubleValue == -9.25)
+    }
+
+    /// No layer's shape is found before the page asks for taps, nor where
+    /// no frame was drawn.
+    @Test func noShapeIsFoundWithoutAFrame() throws {
+        let map = try PortableMapRenderer(device: RecordingGPUDevice(), settings: Self.offlineSettings())
+        #expect(map.layerTapsWanted == false)
+        map.layerTapsWanted = true
+        #expect(map.layerTapsWanted)
+        #expect(map.layerShape(atX: 10, y: 10, pixelsPerPoint: 2) == nil)
     }
 
     /// A page's layers change as an app's do, and a change asks for a frame.

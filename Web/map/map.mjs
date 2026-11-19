@@ -119,7 +119,11 @@ async function fetchRange({ url, headers, start, end }, fetchFunction) {
 ///   in the order they draw (`PortableLayers`: `{ id, source, fill, stroke,
 ///   strokeWidth, lineColor, lineWidth, pointColor, pointRadius,
 ///   pointStrokeColor, pointStrokeWidth, visible, minZoom, maxZoom,
-///   hidesBehindTerrain }`).
+///   hidesBehindTerrain }`). `setLayerTaps(true)` keeps the drawn layers'
+///   shapes for taps, and `layerAt(x, y, pixelsPerPoint)` gives the shape
+///   drawn at the point on the last frame, `{ layer, shape, latitude,
+///   longitude }` (the layer's id, the shape's id in its source, the place
+///   under the point), or null.
 /// - The markers: `setMarker(id, lat, lon)` with an id of the page's (an
 ///   integer from 0 to 2^32 - 1), `removeMarker(id)`, and `markers()`, the
 ///   places on the last frame drawn, `{ id, x, y, alpha }` in points from the
@@ -423,6 +427,12 @@ export async function startMap({
             exports.immersivemap_layers_unregister(pointer, bytes.length);
             exports.immersivemap_free(pointer);
         }),
+        setLayerTaps: changing((enabled) => exports.immersivemap_layers_taps(enabled ? 1 : 0)),
+        layerAt(x, y, pixelsPerPoint) {
+            const pointer = exports.immersivemap_map_layer_at(x, y, pixelsPerPoint);
+            const length = new DataView(memory(), pointer, 4).getUint32(0, true);
+            return length === 0 ? null : JSON.parse(text(pointer + 4, length));
+        },
         setLayers(layers) {
             const bytes = encoder.encode(JSON.stringify(layers));
             const pointer = place(bytes);

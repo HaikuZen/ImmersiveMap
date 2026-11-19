@@ -347,6 +347,27 @@ func layersUnregister(_ name: UnsafePointer<UInt8>?, _ nameLength: Int32) {
     MainActor.assumeIsolated { map?.layersController.unregister(sourceName) }
 }
 
+/// Asks the layers to keep their shapes at hand for taps (`enabled` 1), as
+/// the Apple views do while the app listens to them, or not (0).
+@_expose(wasm, "immersivemap_layers_taps")
+@_cdecl("immersivemap_layers_taps")
+func layersTaps(_ enabled: Int32) {
+    MainActor.assumeIsolated { map?.layerTapsWanted = enabled != 0 }
+}
+
+/// The shape of the page's layers drawn at the point, in points from the
+/// canvas's top left corner, on the last frame: its length (4 bytes, little
+/// endian) and its JSON (`PortableLayerHit.json`: the layer's id, the
+/// shape's id, the latitude and the longitude under the tap), a length of
+/// 0 where none is. The memory is the module's and holds until the next
+/// call.
+@_expose(wasm, "immersivemap_map_layer_at")
+@_cdecl("immersivemap_map_layer_at")
+func mapLayerAt(_ x: Double, _ y: Double, _ pixelsPerPoint: Double) -> UnsafeMutableRawPointer? {
+    let hit = MainActor.assumeIsolated { map?.layerShape(atX: x, y: y, pixelsPerPoint: pixelsPerPoint) }
+    return PageMemory.layerHit(hit?.json ?? "").baseAddress
+}
+
 /// Sets the layers that draw, in the order they draw: the JSON list of
 /// `PortableLayers`. Returns 1, or 0 with the reason printed when the list
 /// is of another shape, the layers then left as they were.

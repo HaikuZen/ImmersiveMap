@@ -127,6 +127,12 @@ export interface ImmersiveMapOptions {
      * multiplied by `exaggeration`. It rises from zoom 10 up. Off by default.
      */
     relief?: boolean | { exaggeration?: number };
+    /**
+     * A tap on a shape of the page's layers, where no pin is: the layer
+     * drawn last first, and within a layer its points, then its lines, then
+     * its zones. Given, the layers keep their shapes for taps.
+     */
+    onLayerTap?: (shape: LayerShape, point: { x: number; y: number }) => void;
     /** After a frame drawn with the camera moved: where it is now. */
     onCameraChange?: (camera: CameraPosition) => void;
     /** A tap on a pin, the topmost under the pointer, with the point in points from the canvas's top left corner. */
@@ -198,6 +204,17 @@ export interface LayerOptions {
     maxZoom?: number;
     /** Hidden where the relief's terrain stands in front of it. */
     hidesBehindTerrain?: boolean;
+}
+
+/** A shape of a layer under a point. */
+export interface LayerShape {
+    /** The layer that draws it, null if it was removed since. */
+    layer: Layer | null;
+    /** The shape's id in its source: a GeoJSON feature's numeric `id`, or its place in the source. */
+    shape: number;
+    /** The place on the map under the point. */
+    latitude: number;
+    longitude: number;
 }
 
 export interface Layer {
@@ -291,6 +308,13 @@ export declare class ImmersiveMap {
     removeSource(name: string): void;
     /** A layer drawing a source, over the layers added before it. */
     addLayer(options: LayerOptions): Layer;
+    /**
+     * The shape of the page's layers drawn at the point, in points from
+     * the canvas's top left corner, on the last frame, or null. The first
+     * call starts keeping the layers' shapes, so it finds them from the
+     * next frame on.
+     */
+    layerAt(x: number, y: number): LayerShape | null;
 
     /**
      * A pin, drawn by the map itself in its own frame, as the Apple views

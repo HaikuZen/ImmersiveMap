@@ -29,7 +29,8 @@
 // tilt. `?archive=<url>` reads another tile archive, `?msaa=0` turns MSAA
 // off, `?markers=0` leaves out the sample markers, `?pins=0` the sample
 // pins (a tap on one says which in the status line), `?layers=0` the
-// sample layer (a zone around the Alps and a route across them),
+// sample layer (a zone around the Alps and a route across them, a tap on
+// either says which in the status line),
 // `?tilecache=0` reads
 // every range from the network, `?credit=<text>` credits another archive's
 // data in place of OpenStreetMap (`&creditlink=<url>` its license page),
@@ -87,6 +88,7 @@ try {
         onWarning: (message) => { notes.push(message); show(); },
         onDownloadFailure: show,
         onPinTap: (pin) => say(`Tapped the pin of ${pin.data}`),
+        onLayerTap: (shape) => say(`Tapped shape ${shape.shape} of the layer ${shape.layer?.id} at ${shape.latitude.toFixed(3)}, ${shape.longitude.toFixed(3)}`),
     });
     show();
     if (showStats) setInterval(show, 1000);

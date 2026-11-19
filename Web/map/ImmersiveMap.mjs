@@ -105,6 +105,8 @@ export class ImmersiveMap {
     #pictures = new Map();
     #pixelsPerPoint = 1;
     #layers = [];
+    #layerHandles = new Map();
+    #layerTaps = false;
     #sourceRevisions = new Map();
     #lastCamera = null;
     #frameRequest = null;
@@ -126,6 +128,7 @@ export class ImmersiveMap {
             onDownloadFailure: () => {},
             onPinTap: () => {},
             onCameraChange: () => {},
+            onLayerTap: null,
             attribution: true,
             ...options,
         };
@@ -218,6 +221,7 @@ export class ImmersiveMap {
             attribution: typeof this.#options.attribution === 'object' ? this.#options.attribution : null,
         });
         if (camera) this.lookAt(camera);
+        if (this.#options.onLayerTap) this.#wantLayerTaps();
         if (this.#options.interactive) this.#listen();
         this.#resizeObserver = new ResizeObserver(() => this.#wake());
         this.#resizeObserver.observe(this.#canvas);
@@ -321,7 +325,7 @@ export class ImmersiveMap {
         this.#layers.push(entry);
         this.#pushLayers();
         const map = this;
-        return {
+        const handle = {
             id,
             /// Changes what was given to `addLayer`, its source included.
             update(changes) {
@@ -338,9 +342,31 @@ export class ImmersiveMap {
                 const index = map.#layers.indexOf(entry);
                 if (index < 0) return;
                 map.#layers.splice(index, 1);
+                map.#layerHandles.delete(id);
                 map.#pushLayers();
             },
         };
+        this.#layerHandles.set(id, handle);
+        return handle;
+    }
+
+    /// The shape of the page's layers drawn at the point, in points from
+    /// the canvas's top left corner, on the last frame: `{ layer, shape,
+    /// latitude, longitude }`, the layer, the shape's id in its source (a
+    /// GeoJSON feature's numeric `id`, or its place in the source) and the
+    /// place under the point, or null. The first call starts keeping the
+    /// layers' shapes for taps, so it finds shapes from the next frame on.
+    layerAt(x, y) {
+        this.#wantLayerTaps();
+        const hit = this.#map?.layerAt(x, y, this.#pixelsPerPoint);
+        if (!hit) return null;
+        return { ...hit, layer: this.#layerHandles.get(hit.layer) ?? null };
+    }
+
+    #wantLayerTaps() {
+        if (this.#layerTaps) return;
+        this.#layerTaps = true;
+        this.#map?.setLayerTaps(true);
     }
 
     #pushLayers() {
@@ -668,8 +694,15 @@ export class ImmersiveMap {
             if (!pointers.delete(event.pointerId)) return;
             if (press?.id === event.pointerId && event.type === 'pointerup') {
                 const bounds = canvas.getBoundingClientRect();
-                const pin = this.pinAt(event.clientX - bounds.left, event.clientY - bounds.top);
-                if (pin) this.#options.onPinTap(pin, { x: event.clientX - bounds.left, y: event.clientY - bounds.top });
+                const point = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+                // A pin first, then the layers, as the Apple views ask.
+                const pin = this.pinAt(point.x, point.y);
+                if (pin) {
+                    this.#options.onPinTap(pin, point);
+                } else if (this.#options.onLayerTap) {
+                    const shape = this.layerAt(point.x, point.y);
+                    if (shape) this.#options.onLayerTap(shape, point);
+                }
             }
             press = null;
             // Only a one-finger drag glides on, not the end of a pinch.

@@ -188,6 +188,8 @@ try {
         ],
     }), 'run-1');
     map.setLayers([{ id: 'area', source: 'area', fill: [0.9, 0.3, 0.2, 0.4], lineWidth: 4 }]);
+    map.setLayerTaps(true);
+    let layerChecked = false;
     // Frames with the event loop turning between them, so the requests'
     // answers and the GPU's completions arrive as on a page. Every one is
     // offered, as a page that keeps asking would: a frame not needed draws
@@ -210,6 +212,14 @@ try {
             if (map.pinAt(4, 4, 1) !== null) errors.push('map: a tap in the corner found a pin');
             pinChecked = true;
         }
+        if (frame === 3) {
+            // Below the canvas's centre, inside the zone and clear of the
+            // pin's body, which stands above its point.
+            const hit = map.layerAt(size[0] / 2 + 3, size[1] / 2 + 4, 1);
+            if (hit?.layer !== 'area') errors.push(`map: a tap on the layer found ${JSON.stringify(hit)}`);
+            if (map.layerAt(4, 4, 1) !== null) errors.push('map: a tap in the corner found a layer\'s shape');
+            layerChecked = true;
+        }
         move(map, frame);
         if (frame === 70) map.removeMarker(1);
         if (frame === 70) map.removePin(7);
@@ -220,6 +230,7 @@ try {
     }
     if (map.markers().some((place) => place.id === 1)) errors.push('map: a removed marker is still placed');
     if (!pinChecked) errors.push('map: the pin was not checked');
+    if (!layerChecked) errors.push('map: the layer was not checked');
     const layerPipelines = [...map.host.objects.values()]
         .filter((object) => object.kind === 'variant' && /layer/i.test(object.gpu.label ?? ''));
     if (layerPipelines.length === 0) errors.push('map: the page\'s layer drew with no pipeline of the layers');

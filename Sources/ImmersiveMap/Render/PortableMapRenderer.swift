@@ -132,6 +132,30 @@ package final class PortableMapRenderer {
         return id
     }
 
+    /// Whether the page listens to taps on its layers: the shapes of the
+    /// drawn layers are then kept at hand for a tap to be tested against,
+    /// as the Apple views keep them while the app listens. Off by default.
+    package var layerTapsWanted: Bool {
+        get { layers.controller.library.shapesWanted }
+        set { layers.controller.library.shapesWanted = newValue }
+    }
+
+    /// The shape of the page's layers drawn at the point, in points from
+    /// the drawing's top left corner, a point being `pixelsPerPoint` pixels,
+    /// on the last frame drawn: of the layer drawn last first, and within a
+    /// layer its points, then its lines, then its zones, as the Apple views
+    /// test a tap. Nil where none is, or while `layerTapsWanted` is off.
+    package func layerShape(atX x: Double, y: Double, pixelsPerPoint: Double) -> PortableLayerHit? {
+        let snapshot = eventSink.layerSelectionSnapshot
+        guard snapshot.entries.isEmpty == false, snapshot.drawSize.height > 0 else { return nil }
+        let pixel = SelectionPointMath.pixelPoint(from: CGPoint(x: x, y: y),
+                                                  drawSize: snapshot.drawSize,
+                                                  contentsScale: CGFloat(pixelsPerPoint))
+        guard let hit = snapshot.hitTest(point: pixel, pixelsPerPoint: CGFloat(pixelsPerPoint)) else { return nil }
+        return PortableLayerHit(layerID: hit.layerID, shapeID: hit.shapeID,
+                                latitude: hit.coordinate.latitude, longitude: hit.coordinate.longitude)
+    }
+
     /// The POI icons' atlas a host draws for `init`, as JSON
     /// (`PoiSpriteAtlasLayout.hostDescription`): where each icon goes and
     /// in what format.
@@ -403,7 +427,7 @@ package struct PortableAttribution: Equatable, Sendable {
 
     /// The text as a JSON string: quotes, backslashes and control
     /// characters escaped.
-    private static func quoted(_ text: String) -> String {
+    fileprivate static func quoted(_ text: String) -> String {
         var quoted = "\""
         for scalar in text.unicodeScalars {
             switch scalar {
@@ -474,6 +498,22 @@ private final class PortableMarkers: AnnotationRenderSource {
         currentAnnotationProjectionInput = AnnotationProjectionInput(entries: order.compactMap { id in
             bases[id].map { AnnotationProjectionEntry(id: id, basis: $0) }
         })
+    }
+}
+
+/// A shape of the page's layers under a tap
+/// (`PortableMapRenderer.layerShape(atX:y:pixelsPerPoint:)`): its layer, its
+/// id within the layer's source (a GeoJSON feature's numeric `id`, or its
+/// place in the source) and the place on the map under the tap.
+package struct PortableLayerHit: Equatable, Sendable {
+    package let layerID: String
+    package let shapeID: UInt64
+    package let latitude: Double
+    package let longitude: Double
+
+    /// As JSON for the page: `{ "layer", "shape", "latitude", "longitude" }`.
+    package var json: String {
+        "{\"layer\":\(PortableAttribution.quoted(layerID)),\"shape\":\(shapeID),\"latitude\":\(latitude),\"longitude\":\(longitude)}"
     }
 }
 
@@ -558,17 +598,30 @@ private final class PortableEventSink: RenderFrameEventSink, @unchecked Sendable
     /// The pins of the last frame drawn, as a tap is tested against them.
     private var pinPickData: PinSelectionSnapshot = .empty
 
+    /// The layers' shapes of the last frame drawn, likewise.
+    private var layerPickData: LayerSelectionSnapshot = .empty
+
     var pinSelectionSnapshot: PinSelectionSnapshot {
         lock.lock()
         defer { lock.unlock() }
         return pinPickData
     }
 
-    func updateSelectionPickData(_ pickData: [any SelectionPickData]) {
-        guard let pins = pickData.lazy.compactMap({ $0 as? PinSelectionSnapshot }).last else { return }
+    var layerSelectionSnapshot: LayerSelectionSnapshot {
         lock.lock()
-        if pins.frameIndex >= pinPickData.frameIndex {
+        defer { lock.unlock() }
+        return layerPickData
+    }
+
+    func updateSelectionPickData(_ pickData: [any SelectionPickData]) {
+        let pins = pickData.lazy.compactMap({ $0 as? PinSelectionSnapshot }).last
+        let layers = pickData.lazy.compactMap({ $0 as? LayerSelectionSnapshot }).last
+        lock.lock()
+        if let pins, pins.frameIndex >= pinPickData.frameIndex {
             pinPickData = pins
+        }
+        if let layers, layers.frameIndex >= layerPickData.frameIndex {
+            layerPickData = layers
         }
         lock.unlock()
     }

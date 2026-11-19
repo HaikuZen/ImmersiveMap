@@ -41,14 +41,28 @@ enum PageMemory {
     /// The text as its length (4 bytes, little endian) and its UTF-8, in
     /// the attribution's buffer.
     static func attribution(_ text: String) -> UnsafeMutableRawBufferPointer {
+        lengthPrefixed(text, in: &attribution)
+    }
+
+    /// `immersivemap_map_layer_at`'s length and JSON, grown as needed.
+    nonisolated(unsafe) static var layerHit = UnsafeMutableRawBufferPointer.allocate(byteCount: 128, alignment: 4)
+
+    /// The text as its length (4 bytes, little endian) and its UTF-8, in
+    /// the layer hit's buffer: a length of 0 for no shape.
+    static func layerHit(_ text: String) -> UnsafeMutableRawBufferPointer {
+        lengthPrefixed(text, in: &layerHit)
+    }
+
+    private static func lengthPrefixed(_ text: String, in buffer: inout UnsafeMutableRawBufferPointer) -> UnsafeMutableRawBufferPointer {
         let bytes = Array(text.utf8)
-        if attribution.count < 4 + bytes.count {
-            attribution.deallocate()
-            attribution = .allocate(byteCount: max(4 + bytes.count, attribution.count * 2), alignment: 4)
+        if buffer.count < 4 + bytes.count {
+            let size = max(4 + bytes.count, buffer.count * 2)
+            buffer.deallocate()
+            buffer = .allocate(byteCount: size, alignment: 4)
         }
-        attribution.storeBytes(of: UInt32(bytes.count).littleEndian, as: UInt32.self)
-        attribution.baseAddress!.advanced(by: 4).copyMemory(from: bytes, byteCount: bytes.count)
-        return attribution
+        buffer.storeBytes(of: UInt32(bytes.count).littleEndian, as: UInt32.self)
+        buffer.baseAddress!.advanced(by: 4).copyMemory(from: bytes, byteCount: bytes.count)
+        return buffer
     }
 
     /// `immersivemap_tiles_counts`' three doubles.
