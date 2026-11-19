@@ -10,8 +10,11 @@ enum PinTextureRasterizer {
     static let logger = Logger(subsystem: "ImmersiveMap", category: "Pins")
 
     /// A pin's picture as the atlas's texels, `width` by `height`,
-    /// premultiplied BGRA, rows from the top: a picture of a `CGImage` drawn
-    /// by Core Graphics as it always was, a picture of pixels resampled.
+    /// premultiplied BGRA, rows from the bottom of the picture, as the pins'
+    /// shaders read a cell (texture row 0 at the quad's bottom): a picture
+    /// of a `CGImage` drawn by Core Graphics into a flipped context as it
+    /// always was, a picture of pixels (rows from the top) resampled and
+    /// its rows reversed.
     static func makeBGRAData(for image: PinImage,
                              width: Int,
                              height: Int) -> [UInt8]? {
@@ -27,12 +30,25 @@ enum PinTextureRasterizer {
                                               targetHeight: height) {
                 logger.warning("\(warning, privacy: .public)")
             }
-            return PinPixelResampler.resample(pixels,
-                                              width: image.width,
-                                              height: image.height,
-                                              toWidth: width,
-                                              height: height)
+            let resampled = PinPixelResampler.resample(pixels,
+                                                       width: image.width,
+                                                       height: image.height,
+                                                       toWidth: width,
+                                                       height: height)
+            return bottomRowFirst(resampled, width: width, height: height)
         }
+    }
+
+    /// The rows of BGRA texels in the other order.
+    static func bottomRowFirst(_ texels: [UInt8], width: Int, height: Int) -> [UInt8] {
+        let rowBytes = width * 4
+        var flipped = [UInt8](repeating: 0, count: texels.count)
+        for row in 0 ..< height {
+            let from = row * rowBytes
+            let to = (height - 1 - row) * rowBytes
+            flipped[to ..< to + rowBytes] = texels[from ..< from + rowBytes]
+        }
+        return flipped
     }
 
     static func imageSizeWarning(sourceWidth: Int,

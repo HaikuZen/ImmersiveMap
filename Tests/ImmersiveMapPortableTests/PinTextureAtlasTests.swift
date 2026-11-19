@@ -89,6 +89,21 @@ final class PinTextureAtlasTests: XCTestCase {
         }
     }
 
+    /// A picture of pixels (rows from the top) goes into its cell bottom
+    /// row first, as Core Graphics draws a `CGImage` there and the pins'
+    /// shaders read it: its top row lands last.
+    func testAPictureOfPixelsIsStoredBottomRowFirst() throws {
+        // Two pixels a side, the top row white, the bottom row black, both
+        // opaque, at the cell's own size so nothing is resampled.
+        let picture = PinImage(width: 2, height: 2, premultipliedBGRA: [
+            255, 255, 255, 255, 255, 255, 255, 255,
+            0, 0, 0, 255, 0, 0, 0, 255
+        ])
+        let texels = try XCTUnwrap(PinTextureRasterizer.makeBGRAData(for: picture, width: 2, height: 2))
+        XCTAssertEqual(Array(texels[0 ..< 8]), [0, 0, 0, 255, 0, 0, 0, 255], "the bottom row first")
+        XCTAssertEqual(Array(texels[8 ..< 16]), [255, 255, 255, 255, 255, 255, 255, 255], "the top row last")
+    }
+
     /// A picture in a cell stays alive while the cell holds it, so no new
     /// picture can come to its identity and be taken for it.
     func testASlotKeepsItsPictureAlive() throws {
