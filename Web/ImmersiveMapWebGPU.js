@@ -89,11 +89,13 @@ export class ImmersiveMapWebGPUHost {
     /// - completed: called with a submission's id once the queue has done
     ///   its work, for the backend's completed handlers.
     /// - warn: where the host says what it does not do yet.
-    constructor({ device, shaders, canvasTexture = () => null, completed = () => {}, warn = console.warn }) {
+    constructor({ device, shaders, canvasTexture = () => null, completed = () => {}, warn = console.warn, error = console.error }) {
         this.device = device;
         this.canvasTexture = canvasTexture;
         this.completed = completed;
         this.warn = warn;
+        /// A shader module or a pipeline the device refused, named.
+        this.error = error;
         this.warned = new Set();
         this.objects = new Map();
         this.depthFormat = device.features.has('depth32float-stencil8') ? 'depth32float-stencil8' : 'depth24plus-stencil8';
@@ -101,6 +103,7 @@ export class ImmersiveMapWebGPUHost {
         this.entryPoints = new Map();
         for (const shader of shaders.modules) {
             const module = device.createShaderModule({ code: shader.code, label: shader.file });
+            this.reportCompilation(module, shader.file);
             for (const [name, entryPoint] of Object.entries(shader.entryPoints)) {
                 this.entryPoints.set(name, { module, hostClampsDepth: shader.hostClampsDepth === true, ...entryPoint });
             }
@@ -144,6 +147,37 @@ export class ImmersiveMapWebGPUHost {
             this.placeholderTextures.set(key, view);
         }
         return view;
+    }
+
+    /// Says which module a compile error is in, where the device's own
+    /// uncaptured error would not.
+    reportCompilation(module, file) {
+        module.getCompilationInfo?.().then((info) => {
+            for (const message of info.messages) {
+                if (message.type !== 'error') continue;
+                this.error(`WebGPU: ${file}:${message.lineNum}:${message.linePos}: ${message.message}`);
+            }
+        }, () => {});
+    }
+
+    /// Makes the pipeline under error scopes, so a pipeline a browser
+    /// refuses (Safari's "Vertex library failed creation", its WGSL
+    /// translated to Metal's and refused) is named with its entry points
+    /// and constants, and the others are still made.
+    createRenderPipelineNamed(descriptor) {
+        const constants = (stage) => (stage?.constants && Object.keys(stage.constants).length > 0
+            ? ` ${JSON.stringify(stage.constants)}` : '');
+        const name = `${descriptor.label ?? 'a pipeline'} (vertex ${descriptor.vertex.entryPoint}${constants(descriptor.vertex)}`
+            + `${descriptor.fragment ? `, fragment ${descriptor.fragment.entryPoint}${constants(descriptor.fragment)}` : ''})`;
+        this.device.pushErrorScope('internal');
+        this.device.pushErrorScope('validation');
+        const pipeline = this.device.createRenderPipeline(descriptor);
+        const report = (error) => {
+            if (error) this.error(`WebGPU: the pipeline ${name} was not made: ${error.message}`);
+        };
+        this.device.popErrorScope().then(report, () => {});
+        this.device.popErrorScope().then(report, () => {});
+        return pipeline;
     }
 
     warnOnce(message) {
@@ -344,7 +378,7 @@ export class ImmersiveMapWebGPUHost {
         let pipeline = this.mipmapPipelines.get(format);
         if (!pipeline) {
             this.mipmapModule ??= this.device.createShaderModule({ code: mipmapShader, label: 'mipmaps' });
-            pipeline = this.device.createRenderPipeline({
+            pipeline = this.createRenderPipelineNamed({
                 layout: 'auto',
                 vertex: { module: this.mipmapModule, entryPoint: 'mipmapVertex' },
                 fragment: { module: this.mipmapModule, entryPoint: 'mipmapFragment', targets: [{ format }] },
@@ -514,7 +548,7 @@ export class ImmersiveMapWebGPUHost {
             descriptor.fragment = { module: this.emptyFragment, entryPoint: 'immersiveMapEmptyFragment', targets: targets.map((target) => ({ ...target, writeMask: 0 })) };
         }
         const vertexSlots = pipeline.buffers.flatMap((buffer, slot) => (buffer ? [slot] : []));
-        this.objects.set(handle, { kind: 'variant', gpu: this.device.createRenderPipeline(descriptor), layouts, vertexSlots });
+        this.objects.set(handle, { kind: 'variant', gpu: this.createRenderPipelineNamed(descriptor), layouts, vertexSlots });
         this.counts.pipelines += 1;
     }
 

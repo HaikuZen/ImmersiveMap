@@ -81,6 +81,9 @@ async function fetchRange({ url, headers, start, end }, fetchFunction) {
 ///   (`makePinPictures` of pinPictures.mjs), null for none, the default,
 ///   when a pin's shape other than the bubble is drawn as the bubble, a
 ///   counter is left out and a remote picture keeps the placeholder.
+/// - reportError: a shader module or a pipeline the device refused, named
+///   with its entry points (the device's own error names none). `warn` by
+///   default.
 /// - relief: `{ exaggeration }` raises the ground on the terrain (the
 ///   engine's `groundRelief`), null for a flat map, the default. The tile
 ///   workers are started with it too, as it is part of the tiles' identity.
@@ -109,6 +112,14 @@ async function fetchRange({ url, headers, start, end }, fetchFunction) {
 ///   then; `border` is `[r, g, b, a]` from 0 to 1), `removePin(id)`, and
 ///   `pinAt(x, y, pixelsPerPoint)`, the id of the pin drawn at the point on
 ///   the last frame, in points from the canvas's top left corner, or null.
+/// - The layers of the page's data, which the engine draws:
+///   `registerGeoJSON(name, json, identity)` registers a GeoJSON document
+///   (text) under a name, `identity` naming this data (other data needs
+///   another), `unregisterSource(name)`, and `setLayers(list)`, the layers
+///   in the order they draw (`PortableLayers`: `{ id, source, fill, stroke,
+///   strokeWidth, lineColor, lineWidth, pointColor, pointRadius,
+///   pointStrokeColor, pointStrokeWidth, visible, minZoom, maxZoom,
+///   hidesBehindTerrain }`).
 /// - The markers: `setMarker(id, lat, lon)` with an id of the page's (an
 ///   integer from 0 to 2^32 - 1), `removeMarker(id)`, and `markers()`, the
 ///   places on the last frame drawn, `{ id, x, y, alpha }` in points from the
@@ -136,7 +147,7 @@ export async function startMap({
     archiveURL = '', multisample = true, fetch: fetchFunction = globalThis.fetch,
     warn = console.warn, print, wake = () => {}, downloadFailed = () => {}, rangeCache = null,
     drawPoiIcons = () => null, attribution = null, tileWorkers = [], pinPictures = null,
-    relief = null, loadTerrain = null,
+    relief = null, loadTerrain = null, reportError = (message) => warn(message),
 }) {
     const files = new Map([...resources].map(([name, bytes]) => [`${resourceFolder.slice(1)}/${name}`, bytes]));
     const wasi = new WASIShim({
@@ -304,6 +315,7 @@ export async function startMap({
         canvasTexture,
         completed: (id) => instance.exports.immersivemap_webgpu_completed(id),
         warn,
+        error: reportError,
     });
     instance.exports._initialize();
 
@@ -398,6 +410,27 @@ export async function startMap({
             if (placed !== 1) throw new TypeError('A pin needs a picture or a URL');
         }),
         removePin: changing((id) => exports.immersivemap_map_remove_pin(id)),
+        registerGeoJSON: changing((name, json, identity) => {
+            const [nameBytes, jsonBytes, identityBytes] = [name, json, identity].map((value) => encoder.encode(value));
+            const pointers = [nameBytes, jsonBytes, identityBytes].map(place);
+            exports.immersivemap_layers_register(pointers[0], nameBytes.length, pointers[1], jsonBytes.length,
+                                                 pointers[2], identityBytes.length);
+            for (const pointer of pointers) exports.immersivemap_free(pointer);
+        }),
+        unregisterSource: changing((name) => {
+            const bytes = encoder.encode(name);
+            const pointer = place(bytes);
+            exports.immersivemap_layers_unregister(pointer, bytes.length);
+            exports.immersivemap_free(pointer);
+        }),
+        setLayers(layers) {
+            const bytes = encoder.encode(JSON.stringify(layers));
+            const pointer = place(bytes);
+            const set = exports.immersivemap_layers_set(pointer, bytes.length);
+            exports.immersivemap_free(pointer);
+            wake();
+            if (set !== 1) throw new TypeError('The layers were not set (the module printed why)');
+        },
         pinAt(x, y, pixelsPerPoint) {
             const id = exports.immersivemap_map_pin_at(x, y, pixelsPerPoint);
             return id < 0 ? null : id;

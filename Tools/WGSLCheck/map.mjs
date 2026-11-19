@@ -116,6 +116,7 @@ try {
         archiveURL,
         fetch: localFetch,
         warn: (message) => notes.push(message),
+        reportError: (message) => errors.push(`map: ${message}`),
         print: (stream, line) => output.push(`${stream === 2 ? 'stderr' : 'stdout'}: ${line}`),
         rangeCache: cache,
         tileWorkers,
@@ -176,6 +177,17 @@ try {
     const picture = map.addPicture({ width: 64, height: 64, rgba: new Uint8Array(64 * 64 * 4).fill(200) });
     map.setPin(7, { latitude: 45.46, longitude: 9.19, picture, badge: 3 });
     let pinChecked = false;
+    // A layer of the run's own data where the camera looks: a zone, a line
+    // and a point, drawn by the engine's layers.
+    map.registerGeoJSON('area', JSON.stringify({
+        type: 'FeatureCollection',
+        features: [
+            { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[8.9, 45.3], [9.5, 45.3], [9.5, 45.6], [8.9, 45.6], [8.9, 45.3]]] } },
+            { type: 'Feature', properties: { stroke: '#ff0000' }, geometry: { type: 'LineString', coordinates: [[8.8, 45.2], [9.6, 45.7]] } },
+            { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [9.19, 45.46] } },
+        ],
+    }), 'run-1');
+    map.setLayers([{ id: 'area', source: 'area', fill: [0.9, 0.3, 0.2, 0.4], lineWidth: 4 }]);
     // Frames with the event loop turning between them, so the requests'
     // answers and the GPU's completions arrive as on a page. Every one is
     // offered, as a page that keeps asking would: a frame not needed draws
@@ -208,6 +220,9 @@ try {
     }
     if (map.markers().some((place) => place.id === 1)) errors.push('map: a removed marker is still placed');
     if (!pinChecked) errors.push('map: the pin was not checked');
+    const layerPipelines = [...map.host.objects.values()]
+        .filter((object) => object.kind === 'variant' && /layer/i.test(object.gpu.label ?? ''));
+    if (layerPipelines.length === 0) errors.push('map: the page\'s layer drew with no pipeline of the layers');
     if (terrainRequests.length === 0 || map.downloads.terrain === 0) {
         errors.push(`map: no terrain tile reached the relief (${terrainRequests.length} asked, ${map.downloads.terrain} answered)`);
     }
@@ -290,6 +305,7 @@ if (map) {
     const thread = (timings) => `${describe('frames', timings.frames)}; ${describe('answers', timings.answers)}; `
         + `${describe('worker tiles', timings.tiles)}; ${describe('WebGPU submissions', timings.submissions)}`;
     console.log(`tile workers: ${JSON.stringify(map.tileWorkers())}`);
+    console.log(`layer pipelines: ${[...map.host.objects.values()].filter((object) => object.kind === 'variant' && /layer/i.test(object.gpu.label ?? '')).map((object) => object.gpu.label).join(', ')}`);
     console.log(`terrain: ${terrainRequests.length} asked, ${map.downloads.terrain} answered, ${map.downloads.terrainFailed} failed`);
     console.log(`page thread with ${map.tileWorkers().workers} workers: ${thread(map.timings)}`);
     if (withoutWorkers) console.log(`page thread without workers: ${thread(withoutWorkers.timings)}`);

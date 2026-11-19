@@ -21,7 +21,7 @@ function engineFeatures(device) {
 /// - shaders: the bundle of Tools/WGSLCheck/bundle.mjs.
 /// - canvasTexture: the frame's drawable.
 /// Returns the host and `frame(width, height, turn)`, which draws a frame.
-export async function startProbe({ device, module, shaders, canvasTexture, warn = console.warn, print }) {
+export async function startProbe({ device, module, shaders, canvasTexture, warn = console.warn, print, reportError = (message) => warn(message) }) {
     const wasi = new WASIShim({ print });
     let host = null;
     let memory = null;
@@ -41,6 +41,7 @@ export async function startProbe({ device, module, shaders, canvasTexture, warn 
         canvasTexture,
         completed: (id) => instance.exports.immersivemap_webgpu_completed(id),
         warn,
+        error: reportError,
     });
     instance.exports._initialize();
     if (instance.exports.immersivemap_probe_start(engineFeatures(device)) !== 1) {

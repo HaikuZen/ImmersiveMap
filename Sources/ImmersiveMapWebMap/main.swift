@@ -310,6 +310,61 @@ func pinsImageFinish(_ id: UInt32, _ loaded: Int32) {
     runReadyTasks()
 }
 
+/// The text of `length` UTF-8 bytes at the pointer, empty for none.
+private func pageText(_ pointer: UnsafePointer<UInt8>?, _ length: Int32) -> String {
+    guard let pointer, length > 0 else { return "" }
+    return String(decoding: UnsafeBufferPointer(start: pointer, count: Int(length)), as: UTF8.self)
+}
+
+/// Registers the GeoJSON document of `jsonLength` bytes at `json` under the
+/// name, `identity` naming this data: the same identity is the same data,
+/// and other data needs another one (`ImmersiveMapLayersController.register`).
+/// A source a layer cannot read is printed with its reason.
+@_expose(wasm, "immersivemap_layers_register")
+@_cdecl("immersivemap_layers_register")
+func layersRegister(_ name: UnsafePointer<UInt8>?, _ nameLength: Int32,
+                    _ json: UnsafePointer<UInt8>?, _ jsonLength: Int32,
+                    _ identity: UnsafePointer<UInt8>?, _ identityLength: Int32) {
+    let sourceName = pageText(name, nameLength)
+    let data = json.map { Data(UnsafeBufferPointer(start: $0, count: Int(max(jsonLength, 0)))) } ?? Data()
+    let sourceIdentity = pageText(identity, identityLength)
+    MainActor.assumeIsolated {
+        guard let controller = map?.layersController else { return }
+        if controller.onSourceFailed == nil {
+            controller.onSourceFailed = { name, error in
+                print("ImmersiveMap: the layers' source \(name) was not drawn: \(error)")
+            }
+        }
+        controller.register(sourceName, geoJSON: data, identity: sourceIdentity)
+    }
+}
+
+/// Removes the source of the name. A layer that names it draws nothing.
+@_expose(wasm, "immersivemap_layers_unregister")
+@_cdecl("immersivemap_layers_unregister")
+func layersUnregister(_ name: UnsafePointer<UInt8>?, _ nameLength: Int32) {
+    let sourceName = pageText(name, nameLength)
+    MainActor.assumeIsolated { map?.layersController.unregister(sourceName) }
+}
+
+/// Sets the layers that draw, in the order they draw: the JSON list of
+/// `PortableLayers`. Returns 1, or 0 with the reason printed when the list
+/// is of another shape, the layers then left as they were.
+@_expose(wasm, "immersivemap_layers_set")
+@_cdecl("immersivemap_layers_set")
+func layersSet(_ json: UnsafePointer<UInt8>?, _ jsonLength: Int32) -> Int32 {
+    let data = json.map { Data(UnsafeBufferPointer(start: $0, count: Int(max(jsonLength, 0)))) } ?? Data()
+    let layers: [ImmersiveMapLayer]
+    do {
+        layers = try PortableLayers.layers(json: data)
+    } catch {
+        print("ImmersiveMap: the page's layers were not set: \(error)")
+        return 0
+    }
+    MainActor.assumeIsolated { map?.layersController.set(layers) }
+    return 1
+}
+
 /// A drag of the points. Stops a glide.
 @_expose(wasm, "immersivemap_map_pan")
 @_cdecl("immersivemap_map_pan")

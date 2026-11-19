@@ -127,6 +127,8 @@ export interface ImmersiveMapOptions {
      * multiplied by `exaggeration`. It rises from zoom 10 up. Off by default.
      */
     relief?: boolean | { exaggeration?: number };
+    /** After a frame drawn with the camera moved: where it is now. */
+    onCameraChange?: (camera: CameraPosition) => void;
     /** A tap on a pin, the topmost under the pointer, with the point in points from the canvas's top left corner. */
     onPinTap?: (pin: Pin, point: { x: number; y: number }) => void;
 }
@@ -162,6 +164,49 @@ export interface Marker {
     /** Moves the marker to the point. */
     setPosition(coordinate: Coordinate): void;
     /** Takes the marker and its element away. */
+    remove(): void;
+}
+
+/** A colour, `[r, g, b]` or `[r, g, b, a]` from 0 to 1. */
+export type Color = [number, number, number] | [number, number, number, number];
+
+export interface LayerOptions {
+    /** The layer's id, unique on the map. The source's name and a count by default. */
+    id?: string;
+    /** The name of the GeoJSON source it draws (`addGeoJSONSource`). */
+    source: string;
+    /** The zones' fill. A pale blue by default. */
+    fill?: Color;
+    /** The zones' outline. Blue by default. */
+    stroke?: Color;
+    /** The zones' outline width, in points. 2 by default. */
+    strokeWidth?: number;
+    /** The lines' colour. Blue by default. */
+    lineColor?: Color;
+    /** The lines' width, in points. 3 by default. */
+    lineWidth?: number;
+    /** The points' colour. Blue by default. */
+    pointColor?: Color;
+    /** The points' radius, in points. 4 by default. */
+    pointRadius?: number;
+    pointStrokeColor?: Color;
+    pointStrokeWidth?: number;
+    /** False hides the layer. True by default. */
+    visible?: boolean;
+    /** The zooms it draws at, 0 to 30 by default. */
+    minZoom?: number;
+    maxZoom?: number;
+    /** Hidden where the relief's terrain stands in front of it. */
+    hidesBehindTerrain?: boolean;
+}
+
+export interface Layer {
+    readonly id: string;
+    /** Changes what was given to `addLayer`. */
+    update(changes: Partial<Omit<LayerOptions, 'id'>>): void;
+    /** Shows or hides the layer. */
+    setVisible(visible: boolean): void;
+    /** Takes the layer away. */
     remove(): void;
 }
 
@@ -235,6 +280,17 @@ export declare class ImmersiveMap {
      * and hidden beyond it.
      */
     addMarker(options: MarkerOptions): Marker;
+
+    /**
+     * Registers a GeoJSON document (RFC 7946) under the name, an object or
+     * its text, for layers to draw. Registering again replaces the data.
+     * A feature's simplestyle properties are laid over its layer's style.
+     */
+    addGeoJSONSource(name: string, data: object | string): void;
+    /** Takes the source away. A layer that names it draws nothing. */
+    removeSource(name: string): void;
+    /** A layer drawing a source, over the layers added before it. */
+    addLayer(options: LayerOptions): Layer;
 
     /**
      * A pin, drawn by the map itself in its own frame, as the Apple views

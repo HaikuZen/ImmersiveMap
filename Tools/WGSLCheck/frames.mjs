@@ -50,6 +50,7 @@ for (const setup of [{ withFeatures: true, suffix: '' },
                 canvasTexture: () => canvas,
                 completed: (id) => completedIDs.push(id),
                 warn: (message) => warnings.push(message),
+                error: (message) => errors.push(message),
             });
             host.submit(new Uint8Array(readFileSync(join(framesDirectory, name))));
             await device.queue.onSubmittedWorkDone();

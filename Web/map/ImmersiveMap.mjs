@@ -104,6 +104,9 @@ export class ImmersiveMap {
     /// one picture.
     #pictures = new Map();
     #pixelsPerPoint = 1;
+    #layers = [];
+    #sourceRevisions = new Map();
+    #lastCamera = null;
     #frameRequest = null;
     #idleTick = null;
     #listeners = new AbortController();
@@ -122,6 +125,7 @@ export class ImmersiveMap {
             onWarning: (message) => console.warn(message),
             onDownloadFailure: () => {},
             onPinTap: () => {},
+            onCameraChange: () => {},
             attribution: true,
             ...options,
         };
@@ -193,6 +197,7 @@ export class ImmersiveMap {
             archiveURL: archive,
             multisample,
             warn: (message) => this.#options.onWarning(message),
+            reportError: (message) => this.#options.onError(message),
             wake: () => this.#wake(),
             downloadFailed: (downloads) => this.#options.onDownloadFailure({ ...downloads }),
             rangeCache,
@@ -278,6 +283,78 @@ export class ImmersiveMap {
                 map.#map?.removeMarker(id);
             },
         };
+    }
+
+    // MARK: - Layers
+
+    /// Registers a GeoJSON document (RFC 7946: a FeatureCollection, a
+    /// Feature, a geometry) under the name, for layers to draw. An object
+    /// or its text. Registering under a name again replaces the data.
+    /// Polygons are zones, lines lines, points points, and a feature's
+    /// simplestyle properties (`fill`, `stroke`, `stroke-width`,
+    /// `marker-color` and the rest) are laid over the layer's style.
+    addGeoJSONSource(name, data) {
+        const json = typeof data === 'string' ? data : JSON.stringify(data);
+        const revision = (this.#sourceRevisions.get(name) ?? 0) + 1;
+        this.#sourceRevisions.set(name, revision);
+        this.#map?.registerGeoJSON(String(name), json, `page-${revision}`);
+    }
+
+    /// Takes the source away. A layer that names it draws nothing.
+    removeSource(name) {
+        this.#sourceRevisions.delete(name);
+        this.#map?.unregisterSource(String(name));
+    }
+
+    /// A layer that draws a source, over the ones added before it: `fill`,
+    /// `stroke` and `strokeWidth` for its zones, `lineColor` and `lineWidth`
+    /// for its lines, `pointColor`, `pointRadius`, `pointStrokeColor` and
+    /// `pointStrokeWidth` for its points (colours `[r, g, b, a]` from 0 to
+    /// 1, widths in points), `minZoom` and `maxZoom`, `visible` and
+    /// `hidesBehindTerrain`. Returns the layer, to change, show, hide or
+    /// remove.
+    addLayer(options) {
+        if (!options || typeof options.source !== 'string') throw new TypeError('A layer needs a source');
+        const id = options.id ?? `${options.source}#${this.#layers.length}`;
+        if (this.#layers.some((layer) => layer.id === id)) throw new TypeError(`A layer with the id ${id} exists`);
+        const entry = { ...options, id };
+        this.#layers.push(entry);
+        this.#pushLayers();
+        const map = this;
+        return {
+            id,
+            /// Changes what was given to `addLayer`, its source included.
+            update(changes) {
+                if (!map.#layers.includes(entry)) return;
+                Object.assign(entry, changes, { id });
+                map.#pushLayers();
+            },
+            /// Shows or hides the layer.
+            setVisible(visible) {
+                this.update({ visible: Boolean(visible) });
+            },
+            /// Takes the layer away.
+            remove() {
+                const index = map.#layers.indexOf(entry);
+                if (index < 0) return;
+                map.#layers.splice(index, 1);
+                map.#pushLayers();
+            },
+        };
+    }
+
+    #pushLayers() {
+        this.#map?.setLayers(this.#layers);
+    }
+
+    /// Hands `onCameraChange` the camera after a frame drawn with it moved.
+    #reportCamera() {
+        const camera = this.#map?.camera();
+        if (!camera) return;
+        const last = this.#lastCamera;
+        if (last && ['latitude', 'longitude', 'zoom', 'bearing', 'pitch'].every((key) => last[key] === camera[key])) return;
+        this.#lastCamera = camera;
+        this.#options.onCameraChange({ ...camera });
     }
 
     // MARK: - Pins
@@ -494,6 +571,7 @@ export class ImmersiveMap {
         this.#pixelsPerPoint = scale;
         const { needsFrame, drew } = this.#map.frame(width, height, scale);
         if (drew) {
+            this.#reportCamera();
             this.#placeMarkers();
             this.#showAttribution();
         }

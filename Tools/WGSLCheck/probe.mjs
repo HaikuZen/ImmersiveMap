@@ -40,6 +40,7 @@ try {
         shaders: shaderBundle(),
         canvasTexture: () => canvas,
         warn: (message) => notes.push(message),
+        reportError: (message) => errors.push(message),
     });
     for (let frame = 0; frame < 3; frame += 1) {
         probe.frame(size[0], size[1], frame * 0.1);

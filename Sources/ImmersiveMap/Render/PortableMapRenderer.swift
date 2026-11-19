@@ -9,8 +9,8 @@ import QuartzCore
 
 /// The map for a host that is no Apple view (the browser program,
 /// `ImmersiveMapWebMap`): the frame engine over the platform's GPU device
-/// (`RenderHost.portable`), with no scene models and no layers of the
-/// app's, the camera moves a pointer and a wheel make, markers the host
+/// (`RenderHost.portable`), with no scene models, the layers of the page's
+/// data of `layersController`, the camera moves a pointer and a wheel make, markers the host
 /// draws itself at the positions each frame projects them to
 /// (`markerPositions`), as the Apple views place their annotations, and
 /// the pins of `pinsController`, which the engine draws, as on Apple's
@@ -39,6 +39,7 @@ package final class PortableMapRenderer {
     private let markers = PortableMarkers()
     private let sceneModels = NoSceneModels()
     private let pins: PortablePins
+    private let layers: PortableLayerSource
     private let eventSink = PortableEventSink()
     /// What asked for a frame on this side: the camera, the markers, the
     /// drawing size.
@@ -79,6 +80,10 @@ package final class PortableMapRenderer {
                                                              maximumInitialVelocity: cameraSettings.globePanInertiaMaxInitialVelocity))
         camera = FrameCameraStateResolver(settings: settings)
         presentation = MapPresentationStateController(settings: settings)
+        layers = PortableLayerSource()
+        layers.controller.setChangeHandler({ [eventSink] in
+            eventSink.invalidate(.externalStateChanged)
+        }, owner: layers)
         pins = PortablePins()
         pins.controller.setChangeHandler({ [eventSink] in
             eventSink.invalidate(.externalStateChanged)
@@ -88,6 +93,7 @@ package final class PortableMapRenderer {
                                                    pins: (source: pins, settings: settings.pins)),
                                    annotationSource: markers,
                                    sceneModelSource: sceneModels,
+                                   layerSource: layers,
                                    styleRuntime: MapStyleRuntime(settings: settings),
                                    settings: settings,
                                    renderCamera: camera,
@@ -95,6 +101,14 @@ package final class PortableMapRenderer {
                                    eventSink: eventSink,
                                    tileTraceRecorder: TileTraceRecorder(),
                                    baseLabelTraceRecorder: BaseLabelTraceRecorder())
+    }
+
+    /// The layers of the page's data: register a source (GeoJSON) and set
+    /// the layers that draw it, as an app does through the Apple views'
+    /// controller. Nothing is kept on disk, as a page has no Caches
+    /// directory, so a layer is built from its source on each load.
+    package var layersController: ImmersiveMapLayersController {
+        layers.controller
     }
 
     /// The map's pins: add, change and remove them here, as an app does
@@ -461,6 +475,19 @@ private final class PortableMarkers: AnnotationRenderSource {
             bases[id].map { AnnotationProjectionEntry(id: id, basis: $0) }
         })
     }
+}
+
+/// The renderer's one layers controller, for the engine, with no disk
+/// cache (a limit of zero keeps nothing, and the base directory is never
+/// asked of a platform that may have none).
+private final class PortableLayerSource: LayerRenderSource {
+    let controller = ImmersiveMapLayersController([],
+                                                  inputLimitBytes: ImmersiveMapLayersController.defaultInputLimitBytes,
+                                                  meshCache: LayerMeshDiskCache(limitBytes: 0,
+                                                                                baseDirectory: URL(fileURLWithPath: "/")))
+
+    var currentLayers: [ImmersiveMapLayer] { controller.layers }
+    var sourceLibrary: LayerSourceLibrary? { controller.library }
 }
 
 /// The renderer's one pins controller, for the engine.

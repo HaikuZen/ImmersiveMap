@@ -151,6 +151,52 @@ struct PortableMapRendererTests {
         #expect(map.needsFrame(width: 64, height: 48, pixelsPerPoint: 2))
     }
 
+    /// A page's layers as it hands them over: the source alone gives the
+    /// layer's defaults, and every style field is read.
+    @Test func aPagesLayersAreReadWithTheirDefaults() throws {
+        let json = #"[{"source":"parks"},{"id":"roads","source":"lines","fill":[1,0,0],"stroke":[0,1,0,0.5],"strokeWidth":3,"lineColor":[0,0,1,1],"lineWidth":6,"pointColor":[1,1,0,1],"pointRadius":5,"pointStrokeColor":[0,0,0,1],"pointStrokeWidth":1,"visible":false,"minZoom":4,"maxZoom":12,"hidesBehindTerrain":true}]"#
+        let layers = try PortableLayers.layers(json: Data(json.utf8))
+        #expect(layers.count == 2)
+        #expect(layers[0] == ImmersiveMapLayer(source: "parks"))
+        let roads = layers[1]
+        #expect(roads.id == "roads")
+        #expect(roads.polygonStyle == ImmersiveMapPolygonStyle(fillColor: SIMD4(1, 0, 0, 1), strokeColor: SIMD4(0, 1, 0, 0.5),
+                                                               strokeWidthPoints: 3))
+        #expect(roads.polylineStyle == ImmersiveMapPolylineStyle(color: SIMD4(0, 0, 1, 1), widthPoints: 6))
+        #expect(roads.pointStyle == ImmersiveMapPointStyle(color: SIMD4(1, 1, 0, 1), radiusPoints: 5,
+                                                           strokeColor: SIMD4(0, 0, 0, 1), strokeWidthPoints: 1))
+        #expect(roads.isVisible == false)
+        #expect(roads.zoomRange == 4 ... 12)
+        #expect(roads.hidesBehindTerrain)
+    }
+
+    @Test func aPagesLayersOfAnotherShapeAreRefused() {
+        for json in [#"{}"#, #"[{}]"#, #"[{"source":3}]"#, #"[{"source":"a","fill":[1,0]}]"#,
+                     #"[{"source":"a","fill":["red",0,0]}]"#, #"[{"source":"a","lineWidth":"wide"}]"#,
+                     #"[{"source":"a","visible":"yes"}]"#, #"[{"source":"a","minZoom":9,"maxZoom":3}]"#] {
+            #expect(throws: PortableLayers.Invalid.self) {
+                try PortableLayers.layers(json: Data(json.utf8))
+            }
+        }
+    }
+
+    /// A page's layers change as an app's do, and a change asks for a frame.
+    @Test func aLayerChangeAsksForAFrame() throws {
+        let device = RecordingGPUDevice()
+        let map = try PortableMapRenderer(device: device, settings: Self.offlineSettings())
+        var descriptor = GPUTextureDescriptor(format: .bgra8Unorm, width: 64, height: 48)
+        descriptor.usage = [.renderTarget]
+        let target = try #require(device.makeTexture(descriptor))
+        for _ in 0 ..< 10 where map.needsFrame(width: 64, height: 48, pixelsPerPoint: 2) {
+            map.render(into: target, width: 64, height: 48, pixelsPerPoint: 2)
+        }
+        #expect(map.needsFrame(width: 64, height: 48, pixelsPerPoint: 2) == false)
+        map.layersController.register("area", geoJSON: Data(#"{"type":"Point","coordinates":[9.19,45.46]}"#.utf8), identity: "1")
+        map.layersController.set([ImmersiveMapLayer(source: "area")])
+        #expect(map.layersController.layers.map(\.id) == ["area"])
+        #expect(map.needsFrame(width: 64, height: 48, pixelsPerPoint: 2))
+    }
+
     @Test func aNewMapAndANewSizeNeedAFrame() throws {
         let device = RecordingGPUDevice()
         let map = try PortableMapRenderer(device: device, settings: Self.offlineSettings())

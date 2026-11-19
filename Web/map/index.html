@@ -28,7 +28,9 @@
 // the wheel or a pinch to zoom, a right drag or a Shift drag to turn and
 // tilt. `?archive=<url>` reads another tile archive, `?msaa=0` turns MSAA
 // off, `?markers=0` leaves out the sample markers, `?pins=0` the sample
-// pins (a tap on one says which in the status line), `?tilecache=0` reads
+// pins (a tap on one says which in the status line), `?layers=0` the
+// sample layer (a zone around the Alps and a route across them),
+// `?tilecache=0` reads
 // every range from the network, `?credit=<text>` credits another archive's
 // data in place of OpenStreetMap (`&creditlink=<url>` its license page),
 // `?stats=1` shows how long the module holds the page's thread,
@@ -98,6 +100,18 @@ try {
             element.append(Object.assign(document.createElement('span'), { textContent: name }));
             map.addMarker({ latitude, longitude, element });
         }
+    }
+    if (query.get('layers') !== '0') {
+        map.addGeoJSONSource('sample', {
+            type: 'FeatureCollection',
+            features: [
+                { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[
+                    [5.8, 44.2], [10.5, 45.4], [13.8, 46.4], [16.2, 47.6], [12.0, 47.8], [7.2, 46.9], [5.8, 44.2]]] } },
+                { type: 'Feature', properties: { stroke: '#d1495b', 'stroke-width': 4 }, geometry: { type: 'LineString', coordinates: [
+                    [7.6858, 45.0703], [8.9512, 46.0037], [11.3426, 47.2692], [13.0550, 47.8095], [16.3738, 48.2082]] } },
+            ],
+        });
+        map.addLayer({ source: 'sample', fill: [0.18, 0.55, 0.34, 0.25], stroke: [0.18, 0.55, 0.34, 1], lineWidth: 3 });
     }
     if (query.get('pins') !== '0') {
         // Pictures drawn on a canvas, one a colour, shared by the pins of
