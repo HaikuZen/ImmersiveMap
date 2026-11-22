@@ -1,7 +1,13 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
+import PortableFoundation
+// Outside Apple's platforms `URLSession` and its errors are in Foundation's
+// networking module, apart from FoundationEssentials.
+#if canImport(FoundationNetworking)
 import Foundation
+import FoundationNetworking
+#endif
 import os
 
 /// Where the terrain tiles' heights come from (`GroundReliefStore`): a
@@ -30,10 +36,14 @@ enum GroundReliefTerrainResponse: Sendable {
 /// (`ImmersiveMapTerrainSource.encoding`, `GroundReliefDecoder`). An HTTP 404,
 /// or a file that is not there for a terrain directory on disk, is a tile
 /// the source does not have.
-struct GroundReliefURLTerrainSource: GroundReliefTerrainSource {
+package struct GroundReliefURLTerrainSource: GroundReliefTerrainSource {
     /// What a terrain URL answered.
-    enum Fetched: Sendable {
+    package enum Fetched: Sendable {
         case image(Data)
+        /// The image already decoded by the host, RGBA, red first, rows
+        /// from the north edge (a browser's `createImageBitmap`, which
+        /// reads WebP where the engine decodes only PNG).
+        case pixels(width: Int, height: Int, rgba: [UInt8])
         /// The source has no terrain tile there.
         case missing
     }
@@ -62,15 +72,17 @@ struct GroundReliefURLTerrainSource: GroundReliefTerrainSource {
         guard let url = url(for: tile) else {
             return .missing
         }
-        switch try await fetch(url) {
-        case .image(let data):
-            do {
+        do {
+            switch try await fetch(url) {
+            case .image(let data):
                 return .heights(try GroundReliefDecoder.decode(data, encoding: encoding))
-            } catch let error as GroundReliefDecoder.Failure {
-                Self.logger.warning("ImmersiveMap: terrain tile \(tile.z, privacy: .public)/\(tile.x, privacy: .public)/\(tile.y, privacy: .public) cannot be decoded (\(String(describing: error), privacy: .public)). Check that the terrain(_:) source serves images in its encoding.")
+            case .pixels(let width, let height, let rgba):
+                return .heights(try GroundReliefDecoder.decode(width: width, height: height, rgba: rgba, encoding: encoding))
+            case .missing:
                 return .missing
             }
-        case .missing:
+        } catch let error as GroundReliefDecoder.Failure {
+            Self.logger.warning("ImmersiveMap: terrain tile \(tile.z, privacy: .public)/\(tile.x, privacy: .public)/\(tile.y, privacy: .public) cannot be decoded (\(String(describing: error), privacy: .public)). Check that the terrain(_:) source serves images in its encoding.")
             return .missing
         }
     }
@@ -78,11 +90,12 @@ struct GroundReliefURLTerrainSource: GroundReliefTerrainSource {
     /// The URL of a terrain tile.
     func url(for tile: Tile) -> URL? {
         URL(string: tileURLTemplate
-            .replacingOccurrences(of: "{z}", with: String(tile.z))
-            .replacingOccurrences(of: "{x}", with: String(tile.x))
-            .replacingOccurrences(of: "{y}", with: String(tile.y)))
+            .replacing("{z}", with: String(tile.z))
+            .replacing("{x}", with: String(tile.x))
+            .replacing("{y}", with: String(tile.y)))
     }
 
+    #if canImport(Darwin) || canImport(FoundationNetworking)
     /// The terrain at a URL: an HTTP 404, or a file that is not there for a
     /// terrain directory on disk, is a tile the source does not have.
     static func fetchOverHTTP(_ url: URL) async throws -> Fetched {
@@ -105,4 +118,19 @@ struct GroundReliefURLTerrainSource: GroundReliefTerrainSource {
             throw URLError(.badServerResponse)
         }
     }
+    #else
+    /// Where there is no `URLSession` (WebAssembly) the host fetches the
+    /// terrain (`hostFetch`, set before the map is made: a page's `fetch`
+    /// and `createImageBitmap`). Without one there is nothing to fetch with.
+    struct NoNetwork: Error {}
+
+    static func fetchOverHTTP(_ url: URL) async throws -> Fetched {
+        guard let hostFetch else { throw NoNetwork() }
+        return try await hostFetch(url)
+    }
+    #endif
+
+    /// The host's fetch of a terrain tile, where there is no `URLSession`.
+    /// Unused on platforms that have one.
+    nonisolated(unsafe) package static var hostFetch: (@Sendable (URL) async throws -> Fetched)?
 }
