@@ -1032,7 +1032,11 @@ final class PreparedTileDiskCaching {
     // 167: a building's vertex holds its normal and style before its
     // position (`ExtrudedVertexIn`), so WebGPU can read every attribute. A
     // v166 vertex starts with the position.
-    static let preparedFormatVersion: UInt32 = 167
+    // 168: a building's vertices are written once each
+    // (`ExtrudedVertexMerger`): the corners its faces share are one vertex,
+    // and the indices name it. A v167 tile holds a vertex per corner of
+    // every face, close to three times as many.
+    static let preparedFormatVersion: UInt32 = 168
 
     private let cacheDirectory: URL
     private let cacheIdentity: PreparedTileCacheIdentity
